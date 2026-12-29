@@ -8,6 +8,25 @@ Scope (\_SB.PCI0.LPEA)
 
 Scope (\_SB)
 {
+	Method (_INI, 0)
+	{
+		If (CondRefOf (\_OSI))
+		{
+			If (_OSI ("Windows 2012"))
+			{
+				OSYS = 2012
+			}
+			If (_OSI ("Windows 2013"))
+			{
+				OSYS = 2013
+			}
+			If (_OSI ("Windows 2015"))
+			{
+				OSYS = 2015
+			}
+		}
+	}
+
 	Device (MBID)
 	{
 		Name (_HID, "INT33BD")
