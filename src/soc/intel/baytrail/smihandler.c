@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <acpi/acpi_gnvs.h>
 #include <arch/io.h>
+#include <device/mmio.h>
 #include <device/pci_ops.h>
 #include <console/console.h>
 #include <cpu/x86/cache.h>
@@ -14,11 +15,13 @@
 #include <spi-generic.h>
 #include <smmstore.h>
 
+#include <soc/iomap.h>
 #include <soc/iosf.h>
 #include <soc/pci_devs.h>
 #include <soc/pm.h>
 #include <soc/nvs.h>
 #include <soc/device_nvs.h>
+#include <soc/spi.h>
 
 void southbridge_smi_set_eos(void)
 {
@@ -262,8 +265,15 @@ static void southbridge_smi_store(void)
 	/* Parameter buffer in EBX */
 	reg_ebx = io_smi->rbx;
 
-	/* drivers/smmstore/smi.c */
+	void *bcr = (void *)(SPI_BASE_ADDRESS + BCR);
+	uint32_t orig_bcr = read32(bcr);
+
+	/* Allow SMMSTORE writes inside SMM when BIOS Lock (EISS/BCR_LE) is active. */
+	if (orig_bcr & BCR_LE)
+		write32(bcr, orig_bcr | BCR_WPD);
 	ret = smmstore_exec(sub_command, (void *)reg_ebx);
+	if (orig_bcr & BCR_LE)
+		write32(bcr, orig_bcr);
 	io_smi->rax = ret;
 }
 

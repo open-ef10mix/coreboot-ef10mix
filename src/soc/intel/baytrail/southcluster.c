@@ -13,6 +13,7 @@
 #include <pc80/i8259.h>
 #include <pc80/mc146818rtc.h>
 #include <drivers/uart/uart8250reg.h>
+#include <option.h>
 
 #include <soc/iomap.h>
 #include <soc/irq.h>
@@ -507,8 +508,12 @@ static void finalize_chipset(void *unused)
 	uint8_t *spi = (uint8_t *)SPI_BASE_ADDRESS;
 	struct spi_config cfg;
 
-	/* Set the lock enable on the BIOS control register */
-	write32(bcr, read32(bcr) | BCR_LE);
+	if (get_uint_option("bios_lock", CONFIG(BOARD_ECS_EF10MIX) ? 0 : 1)) {
+		if (CONFIG(BOARD_ECS_EF10MIX))
+			write32(bcr, (read32(bcr) & ~BCR_WPD) | EISS | BCR_LE);
+		else
+			write32(bcr, read32(bcr) | BCR_LE);
+	}
 
 	/* Set BIOS lock down bit controlling boot block size and swapping */
 	write32(gcs, read32(gcs) | BILD);
