@@ -82,10 +82,13 @@ static enum cb_err lookup_store_region(struct region *region)
  */
 static int lookup_store(struct region_device *rstore)
 {
-	static struct region_device read_rdev, write_rdev;
-	static struct incoherent_rdev store_irdev;
+	static struct region_device read_rdev;
 	struct region region;
+#if !(CONFIG(BOOT_DEVICE_SPI_FLASH_NO_EARLY_WRITES) && !ENV_RAMSTAGE && !ENV_SMM)
+	static struct region_device write_rdev;
+	static struct incoherent_rdev store_irdev;
 	const struct region_device *rdev;
+#endif
 
 	if (lookup_store_region(&region) != CB_SUCCESS)
 		return -1;
@@ -93,6 +96,9 @@ static int lookup_store(struct region_device *rstore)
 	if (boot_device_ro_subregion(&region, &read_rdev) < 0)
 		return -1;
 
+#if CONFIG(BOOT_DEVICE_SPI_FLASH_NO_EARLY_WRITES) && !ENV_RAMSTAGE && !ENV_SMM
+	return rdev_chain(rstore, &read_rdev, 0, region_device_sz(&read_rdev));
+#else
 	if (boot_device_rw_subregion(&region, &write_rdev) < 0)
 		return -1;
 
@@ -102,6 +108,7 @@ static int lookup_store(struct region_device *rstore)
 		return -1;
 
 	return rdev_chain(rstore, rdev, 0, region_device_sz(rdev));
+#endif
 }
 
  /* this function is non reentrant */
