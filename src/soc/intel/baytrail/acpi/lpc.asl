@@ -46,7 +46,12 @@ Device (LPCB)
 
 		Name(_CRS, ResourceTemplate()
 		{
+#if CONFIG(BOARD_ECS_EF10MIX)
+			Memory32Fixed(ReadWrite, HPET_BASE_ADDRESS, 0x400)
+			Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 0x08 }
+#else
 			Memory32Fixed(ReadOnly, HPET_BASE_ADDRESS, 0x400)
+#endif
 		})
 	}
 
