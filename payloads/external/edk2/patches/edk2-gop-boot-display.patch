@@ -1,0 +1,117 @@
+diff --git a/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.c b/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.c
+index c94e8862d1..5bb95b1397 100644
+--- a/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.c
++++ b/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.c
+@@ -23,6 +23,89 @@ Copyright (c)  1999  - 2014, Intel Corporation. All rights reserved
+ PLATFORM_GOP_POLICY_PROTOCOL  mPlatformGOPPolicy;
+ VOID                          *mVbt;
+ UINTN                         mVbtSize;
++STATIC BOOLEAN                mBootDisplayApplied;
++
++STATIC
++VOID
++ApplyBootDisplayPreference (
++  IN OUT UINT8  *Vbt,
++  IN     UINTN  VbtSize
++  )
++{
++  UINT32      BootDisplay;
++  UINTN       VarSize;
++  UINT32      BdbOffset;
++  UINT16      BdbHdrSize;
++  UINT16      BdbSize;
++  UINTN       Offset;
++  UINTN       End;
++  UINT8       BlockId;
++  UINT16      BlockSize;
++  UINT16      First;
++  UINT16      Second;
++  EFI_STATUS  Status;
++
++  if (mBootDisplayApplied || (Vbt == NULL) || (VbtSize < 0x36) || (gRT == NULL) || (gRT->GetVariable == NULL)) {
++    return;
++  }
++
++  BootDisplay = 0;
++  VarSize     = sizeof (BootDisplay);
++  Status      = gRT->GetVariable (L"boot_display", &gEficorebootNvDataGuid, NULL, &VarSize, &BootDisplay);
++  if (Status == EFI_NOT_AVAILABLE_YET) {
++    return;
++  }
++
++  mBootDisplayApplied = TRUE;
++  if (EFI_ERROR (Status) || (VarSize < 1)) {
++    BootDisplay = 0;
++  }
++  BootDisplay &= 0xFF;
++
++  CopyMem (&BdbOffset, Vbt + 28, sizeof (BdbOffset));
++  if ((BdbOffset > VbtSize) || (VbtSize - BdbOffset < 0x16)) {
++    return;
++  }
++  if (CompareMem (Vbt + BdbOffset, "BIOS_DATA_BLOCK ", 16) != 0) {
++    return;
++  }
++
++  CopyMem (&BdbHdrSize, Vbt + BdbOffset + 18, sizeof (BdbHdrSize));
++  CopyMem (&BdbSize, Vbt + BdbOffset + 20, sizeof (BdbSize));
++  if (BdbHdrSize < 22) {
++    return;
++  }
++
++  Offset = BdbOffset + BdbHdrSize;
++  End    = BdbOffset + BdbSize;
++  if (End > VbtSize) {
++    End = VbtSize;
++  }
++
++  while (Offset + 3 <= End) {
++    BlockId = Vbt[Offset];
++    CopyMem (&BlockSize, Vbt + Offset + 1, sizeof (BlockSize));
++    if ((BlockId == 0) && (BlockSize == 0)) {
++      break;
++    }
++    if (Offset + 3 + BlockSize > End) {
++      break;
++    }
++    if ((BlockId == 253) && (BlockSize >= 8)) {
++      CopyMem (&First, Vbt + Offset + 3, sizeof (First));
++      CopyMem (&Second, Vbt + Offset + 6, sizeof (Second));
++      if ((BootDisplay == 0) && (First == 0x0800) && (Second == 0x0400)) {
++        CopyMem (Vbt + Offset + 3, &Second, sizeof (Second));
++        CopyMem (Vbt + Offset + 6, &First, sizeof (First));
++      } else if ((BootDisplay == 1) && (First == 0x0400) && (Second == 0x0800)) {
++        CopyMem (Vbt + Offset + 3, &Second, sizeof (Second));
++        CopyMem (Vbt + Offset + 6, &First, sizeof (First));
++      }
++      break;
++    }
++    Offset += 3 + BlockSize;
++  }
++}
+ 
+ //
+ // Function implementations
+@@ -75,6 +158,8 @@ GetVbtData (
+     return EFI_NOT_FOUND;
+   }
+ 
++  ApplyBootDisplayPreference ((UINT8 *)mVbt, mVbtSize);
++
+   *VbtAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)mVbt;
+   *VbtSize    = (UINT32)mVbtSize;
+ 
+diff --git a/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.inf b/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.inf
+index be7f1f18a6..0222144818 100644
+--- a/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.inf
++++ b/UefiPayloadPkg/PlatformGopPolicy/PlatformGopPolicy.inf
+@@ -38,6 +38,9 @@
+   UefiDriverEntryPoint
+   UefiRuntimeServicesTableLib
+ 
++[Guids]
++  gEficorebootNvDataGuid
++
+ [Protocols]
+   gPlatformGOPPolicyGuid
+ 
