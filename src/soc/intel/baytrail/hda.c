@@ -54,9 +54,19 @@ static const uint32_t hdmi_codec_verb_table[] = {
 	0x20671f58,
 };
 
+const uint32_t *mainboard_get_hda_verb_table(size_t *size);
+
+const uint32_t *__weak mainboard_get_hda_verb_table(size_t *size)
+{
+	*size = 0;
+	return NULL;
+}
+
 static void hda_init(struct device *dev)
 {
 	struct resource *res;
+	const uint32_t *board_verbs;
+	size_t board_verbs_size = 0;
 	int codec_mask;
 	int i;
 	u8 *base;
@@ -74,8 +84,13 @@ static void hda_init(struct device *dev)
 	if (!codec_mask)
 		return;
 
+	board_verbs = mainboard_get_hda_verb_table(&board_verbs_size);
+
 	for (i = 3; i >= 0; i--) {
 		if (!((1 << i) & codec_mask))
+			continue;
+		if (board_verbs &&
+		    hda_codec_init(base, i, board_verbs_size, board_verbs) == 0)
 			continue;
 		hda_codec_init(base, i, sizeof(hdmi_codec_verb_table),
 				hdmi_codec_verb_table);
