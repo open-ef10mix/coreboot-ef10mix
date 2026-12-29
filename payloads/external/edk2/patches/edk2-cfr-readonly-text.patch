@@ -1,0 +1,78 @@
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
+index 6dc441f5c8..ec00cbb8dc 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
+@@ -916,6 +916,9 @@ CfrProcessCharacterOption (
+   //
+   // Processing start
+   //
++  BOOLEAN         IsReadOnlyText = ((Option->tag == CB_TAG_CFR_OPTION_VARCHAR) &&
++                                    ((Option->flags & CFR_OPTFLAG_READONLY) != 0));
++
+   if (Option->tag == CB_TAG_CFR_OPTION_VARCHAR) {
+     QuestionIdVarStoreId = CFR_COMPONENT_START + Option->object_id;
+ 
+@@ -928,14 +931,16 @@ CfrProcessCharacterOption (
+       HiiDefaultValueLengthChars = StrLen (HiiDefaultValue) + 1;
+     }
+ 
+-    CfrProduceStorageForOption (
+-      CfrOptionName,
+-      HiiDefaultValue,
+-      HiiDefaultValueLengthChars * sizeof (CHAR16),
+-      Option->flags,
+-      StartOpCodeHandle,
+-      QuestionIdVarStoreId
+-      );
++    if (!IsReadOnlyText) {
++      CfrProduceStorageForOption (
++        CfrOptionName,
++        HiiDefaultValue,
++        HiiDefaultValueLengthChars * sizeof (CHAR16),
++        Option->flags,
++        StartOpCodeHandle,
++        QuestionIdVarStoreId
++        );
++    }
+ 
+     if (HiiDefaultValue != NULL) {
+       FreePool (HiiDefaultValue);
+@@ -954,7 +959,7 @@ CfrProcessCharacterOption (
+   if (Option->flags & CFR_OPTFLAG_SUPPRESS) {
+     CfrProduceHiiForFlags (StartOpCodeHandle, EFI_IFR_SUPPRESS_IF_OP);
+   }
+-  if (Option->flags & (CFR_OPTFLAG_INACTIVE | CFR_OPTFLAG_READONLY)) {
++  if (!IsReadOnlyText && (Option->flags & (CFR_OPTFLAG_INACTIVE | CFR_OPTFLAG_READONLY))) {
+     CfrProduceHiiForFlags (StartOpCodeHandle, EFI_IFR_GRAY_OUT_IF_OP);
+   }
+ 
+@@ -971,11 +976,16 @@ CfrProcessCharacterOption (
+   //
+   // Create HII opcodes, processing complete.
+   //
+-  if (Option->tag == CB_TAG_CFR_OPTION_VARCHAR) {
++  if (IsReadOnlyText) {
++    TempHiiBuffer = HiiCreateTextOpCode (
++                      StartOpCodeHandle,
++                      HiiDisplayStringId,
++                      HiiHelpTextId,
++                      HiiDefaultValueId
++                      );
++    ASSERT (TempHiiBuffer != NULL);
++  } else if (Option->tag == CB_TAG_CFR_OPTION_VARCHAR) {
+     QuestionFlags = EFI_IFR_FLAG_RESET_REQUIRED;
+-    if (Option->flags & CFR_OPTFLAG_READONLY) {
+-      QuestionFlags |= EFI_IFR_FLAG_READ_ONLY;
+-    }
+ 
+     DefaultOpCodeHandle = HiiAllocateOpCodeHandle ();
+     ASSERT (DefaultOpCodeHandle != NULL);
+@@ -1015,7 +1025,7 @@ CfrProcessCharacterOption (
+     ASSERT (TempHiiBuffer != NULL);
+   }
+ 
+-  if (Option->flags & (CFR_OPTFLAG_INACTIVE | CFR_OPTFLAG_READONLY)) {
++  if (!IsReadOnlyText && (Option->flags & (CFR_OPTFLAG_INACTIVE | CFR_OPTFLAG_READONLY))) {
+     TempHiiBuffer = HiiCreateEndOpCode (StartOpCodeHandle);
+     ASSERT (TempHiiBuffer != NULL);
+   }

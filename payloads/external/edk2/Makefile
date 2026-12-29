@@ -371,7 +371,13 @@ ifeq ($(CONFIG_EDK2_PS2_SUPPORT),y)
 	fi
 endif
 
-prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver lvgl_simple_pointer edk2_ps2_mouse_enum edk2_ps2_mouse_comm
+edk2_cfr_readonly_text: $(EDK2_PATH)
+	@if [ -d "$(EDK2_PATH)/UefiPayloadPkg/CfrSetupMenuDxe" ] && [ -f "$(CURDIR)/patches/edk2-cfr-readonly-text.patch" ]; then \
+		git -C "$(EDK2_PATH)" apply --reverse --check "$(CURDIR)/patches/edk2-cfr-readonly-text.patch" 2>/dev/null || \
+		git -C "$(EDK2_PATH)" apply "$(CURDIR)/patches/edk2-cfr-readonly-text.patch"; \
+	fi
+
+prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver lvgl_simple_pointer edk2_ps2_mouse_enum edk2_ps2_mouse_comm edk2_cfr_readonly_text
 	cd $(WORKSPACE); \
 		source $(EDK2_PATH)/edksetup.sh; \
 		unset CC; $(MAKE) -C $(EDK2_PATH)/BaseTools 2>&1; \
