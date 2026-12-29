@@ -1,0 +1,4 @@
+## SPDX-License-Identifier: GPL-2.0-only
+
+config BOARD_ECS_EF10MIX
+	bool "EF10MIX (EF10MI2 / Intel Classmate PC)"

@@ -1,0 +1,32 @@
+## SPDX-License-Identifier: GPL-2.0-only
+
+if BOARD_ECS_EF10MIX
+
+config BOARD_SPECIFIC_OPTIONS
+	def_bool y
+	select BOARD_ROMSIZE_KB_8192
+	select HAVE_ACPI_RESUME
+	select HAVE_ACPI_TABLES
+	select HAVE_OPTION_TABLE
+	select INTEL_GMA_HAVE_VBT
+	select SOC_INTEL_BAYTRAIL
+
+config CBFS_SIZE
+	default 0x3e0000
+
+config MAINBOARD_DIR
+	default "ecs/ef10mix"
+
+config MAINBOARD_PART_NUMBER
+	default "EF10MIX"
+
+config MAINBOARD_SMBIOS_PRODUCT_NAME
+	default "Intel powered classmate PC"
+
+config ENABLE_BUILTIN_COM1
+	default y
+
+config HPET_MIN_TICKS
+	default 0x80
+
+endif # BOARD_ECS_EF10MIX

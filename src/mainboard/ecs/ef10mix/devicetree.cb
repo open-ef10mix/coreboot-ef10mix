@@ -1,0 +1,81 @@
+chip soc/intel/baytrail
+
+	# IGD Displays
+	register "gfx" = "GMA_STATIC_DISPLAYS(0)"
+
+	# SATA port 0 only (HDD)
+	register "sata_port_map" = "0x1"
+	register "sata_ahci" = "true"
+	register "ide_legacy_combined" = "false"
+
+	# Route all USB ports to XHCI
+	register "usb_route_to_xhci" = "true"
+	register "usb2_port_disable_mask" = "0x0"
+	register "usb3_port_disable_mask" = "0x0"
+
+	# USB PHY tuning (matches reference Bay Trail boards)
+	register "usb2_per_port_lane0" = "0x00049a09"
+	register "usb2_per_port_rcomp_hs_pullup0" = "0x0300401d"
+	register "usb2_per_port_lane1" = "0x00049a09"
+	register "usb2_per_port_rcomp_hs_pullup1" = "0x0300401d"
+	register "usb2_per_port_lane2" = "0x00049209"
+	register "usb2_per_port_rcomp_hs_pullup2" = "0x01004015"
+	register "usb2_per_port_lane3" = "0x00049a09"
+	register "usb2_per_port_rcomp_hs_pullup3" = "0x0300401d"
+
+	# Allow PCIe devices to wake system from suspend
+	register "pcie_wake_enable" = "true"
+
+	# Internal display: DDI1 (DP_C) -> RTD2132R eDP-to-LVDS bridge -> 1366x768
+	register "gpu_pipea_port_select" = "2"
+	register "gpu_pipea_power_cycle_delay" = "6"
+	register "gpu_pipea_power_on_delay" = "5000"
+	register "gpu_pipea_light_on_delay" = "70"
+	register "gpu_pipea_power_off_delay" = "500"
+	register "gpu_pipea_light_off_delay" = "2000"
+
+	# VR PS2 low power modes
+	register "vnn_ps2_enable" = "true"
+	register "vcc_ps2_enable" = "true"
+
+	# Disable SLP_X stretching after SUS power well fail
+	register "disable_slp_x_stretch_sus_fail" = "true"
+
+	device cpu_cluster 0 on end
+	device domain 0 on
+		device pci 00.0 on  end # SoC router
+		device pci 02.0 on  end # GFX
+		device pci 10.0 off end # MMC
+		device pci 11.0 off end # SDIO
+		device pci 12.0 off end # SD
+		device pci 13.0 on  end # SATA (HDD)
+		device pci 14.0 on  end # XHCI
+		device pci 15.0 off end # LPE
+		device pci 17.0 off end # MMC45
+		device pci 18.0 off end # SIO_DMA1
+		device pci 18.1 off end # I2C1
+		device pci 18.2 off end # I2C2
+		device pci 18.3 off end # I2C3
+		device pci 18.4 off end # I2C4
+		device pci 18.5 off end # I2C5
+		device pci 18.6 off end # I2C6
+		device pci 18.7 off end # I2C7
+		device pci 1a.0 off end # TXE (hidden in maintenance mode)
+		device pci 1b.0 on  # HDA (ALC283 + HDMI)
+			subsystemid 0x1019 0x99fa
+		end
+		device pci 1c.0 on  end # PCIe RP1 (WLAN)
+		device pci 1c.1 on  end # PCIe RP2 (RTL810xE LAN)
+		device pci 1c.2 off end # PCIe RP3
+		device pci 1c.3 off end # PCIe RP4
+		device pci 1d.0 off end # EHCI
+		device pci 1e.0 off end # SIO_DMA2
+		device pci 1e.1 off end # PWM1
+		device pci 1e.2 off end # PWM2
+		device pci 1e.3 off end # HSUART1
+		device pci 1e.4 off end # HSUART2
+		device pci 1e.5 off end # SPI
+		device pci 1f.0 on  end # LPC (IT8528VG EC)
+		device pci 1f.3 on  end # SMBus (DIMM0 SPD)
+	end
+end
