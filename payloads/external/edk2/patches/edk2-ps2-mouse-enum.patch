@@ -1,0 +1,90 @@
+diff --git a/OvmfPkg/SioBusDxe/SioService.c b/OvmfPkg/SioBusDxe/SioService.c
+index 66c5a08cf9..349c739923 100644
+--- a/OvmfPkg/SioBusDxe/SioService.c
++++ b/OvmfPkg/SioBusDxe/SioService.c
+@@ -54,6 +54,17 @@ SIO_RESOURCES_IO  mPs2KeyboardDeviceResources = {
+   { ACPI_END_TAG_DESCRIPTOR, 0             }
+ };
+ 
++//
++// PS/2 Mouse Controller
++//
++GLOBAL_REMOVE_IF_UNREFERENCED
++SIO_RESOURCES_IO  mPs2MouseDeviceResources = {
++  {
++    { ACPI_FIXED_LOCATION_IO_PORT_DESCRIPTOR }, 0x60, 5
++  },
++  { ACPI_END_TAG_DESCRIPTOR, 0             }
++};
++
+ //
+ // Table of SIO Controllers
+ //
+@@ -73,7 +84,12 @@ SIO_DEVICE_INFO  mDevicesInfo[] = {
+     EISA_PNP_ID (0x303),
+     0,
+     { (ACPI_SMALL_RESOURCE_HEADER *)&mPs2KeyboardDeviceResources }
+-  }   // PS/2 Keyboard Controller
++  },  // PS/2 Keyboard Controller
++  {
++    EISA_PNP_ID (0xF13),
++    0,
++    { (ACPI_SMALL_RESOURCE_HEADER *)&mPs2MouseDeviceResources    }
++  }   // PS/2 Mouse Controller
+ };
+ 
+ //
+diff --git a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformConsole.c b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformConsole.c
+index e92d12e991..508e30b9cf 100644
+--- a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformConsole.c
++++ b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformConsole.c
+@@ -44,6 +44,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ #define gPnpPs2Keyboard \
+   PNPID_DEVICE_PATH_NODE(0x0303)
+ 
++#define gPnpPs2Mouse \
++  PNPID_DEVICE_PATH_NODE(0x0F13)
++
+ #define gPcAnsiTerminal \
+   { \
+     { \
+@@ -58,6 +61,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+   }
+ 
+ ACPI_HID_DEVICE_PATH  gPnpPs2KeyboardDeviceNode  = gPnpPs2Keyboard;
++ACPI_HID_DEVICE_PATH  gPnpPs2MouseDeviceNode     = gPnpPs2Mouse;
+ ACPI_HID_DEVICE_PATH  gPnp16550ComPortDeviceNode = gPnp16550ComPort;
+ VENDOR_DEVICE_PATH    gTerminalTypeDeviceNode    = gPcAnsiTerminal;
+ 
+@@ -79,6 +83,7 @@ PrepareLpcBridgeDevicePath (
+ {
+   EFI_STATUS                Status;
+   EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
++  EFI_DEVICE_PATH_PROTOCOL  *TempDevicePath;
+ 
+   DevicePath = NULL;
+   Status     = gBS->HandleProtocol (
+@@ -93,8 +98,21 @@ PrepareLpcBridgeDevicePath (
+   //
+   // Register Keyboard
+   //
+-  DevicePath = AppendDevicePathNode (DevicePath, (EFI_DEVICE_PATH_PROTOCOL *)&gPnpPs2KeyboardDeviceNode);
+-  EfiBootManagerUpdateConsoleVariable (ConIn, DevicePath, NULL);
++  TempDevicePath = AppendDevicePathNode (DevicePath, (EFI_DEVICE_PATH_PROTOCOL *)&gPnpPs2KeyboardDeviceNode);
++  if (TempDevicePath != NULL) {
++    EfiBootManagerUpdateConsoleVariable (ConIn, TempDevicePath, NULL);
++    FreePool (TempDevicePath);
++  }
++
++  //
++  // Register Mouse
++  //
++  TempDevicePath = AppendDevicePathNode (DevicePath, (EFI_DEVICE_PATH_PROTOCOL *)&gPnpPs2MouseDeviceNode);
++  if (TempDevicePath != NULL) {
++    EfiBootManagerUpdateConsoleVariable (ConIn, TempDevicePath, NULL);
++    FreePool (TempDevicePath);
++  }
++
+   return EFI_SUCCESS;
+ }
+ 

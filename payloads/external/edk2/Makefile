@@ -355,7 +355,15 @@ ifeq ($(CONFIG_EDK2_USE_LVGL_RENDERER),y)
 	fi
 endif
 
-prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver lvgl_simple_pointer
+edk2_ps2_mouse_enum: $(EDK2_PATH)
+ifeq ($(CONFIG_EDK2_PS2_SUPPORT),y)
+	@if [ -f "$(CURDIR)/patches/edk2-ps2-mouse-enum.patch" ]; then \
+		git -C "$(EDK2_PATH)" apply --reverse --check "$(CURDIR)/patches/edk2-ps2-mouse-enum.patch" 2>/dev/null || \
+		git -C "$(EDK2_PATH)" apply "$(CURDIR)/patches/edk2-ps2-mouse-enum.patch"; \
+	fi
+endif
+
+prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver lvgl_simple_pointer edk2_ps2_mouse_enum
 	cd $(WORKSPACE); \
 		source $(EDK2_PATH)/edksetup.sh; \
 		unset CC; $(MAKE) -C $(EDK2_PATH)/BaseTools 2>&1; \
