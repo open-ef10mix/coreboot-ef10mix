@@ -544,6 +544,7 @@ Device (SPI1)
 	}
 }
 
+#if !CONFIG(BOARD_ECS_EF10MIX)
 Device (PWM1)
 {
 	Name (_HID, "80860F09")
@@ -571,6 +572,7 @@ Device (PWM1)
 		}
 	}
 }
+#endif
 
 Device (PWM2)
 {
