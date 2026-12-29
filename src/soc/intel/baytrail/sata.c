@@ -80,8 +80,13 @@ static void sata_init(struct device *dev)
 
 		/* Set capability register */
 		reg32 = read32(abar + 0x00);
+#if CONFIG(BOARD_ECS_EF10MIX)
+		reg32 |= 0x04046000;  // set PSC+SSC+SALP+SAM (no SSS)
+		reg32 &= ~((1 << 27) | 0x00f20060); // clear SSS+SXS+EMS+PMS+gen bits
+#else
 		reg32 |= 0x0c046000;  // set PSC+SSC+SALP+SSS+SAM
 		reg32 &= ~0x00f20060; // clear SXS+EMS+PMS+gen bits
+#endif
 		reg32 |= (0x3 << 20); // Gen3 SATA
 		write32(abar + 0x00, reg32);
 
@@ -95,7 +100,11 @@ static void sata_init(struct device *dev)
 		read32(abar + 0x0c);
 
 		/* Set cap2 - Support devslp */
+#if CONFIG(BOARD_ECS_EF10MIX)
+		reg32 = 0;
+#else
 		reg32 = (1 << 5) | (1 << 4) | (1 << 3);
+#endif
 		write32(abar + 0x24, reg32);
 
 		/* Set PxCMD registers */
