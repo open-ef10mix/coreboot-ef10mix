@@ -3,8 +3,8 @@ chip soc/intel/baytrail
 	# IGD Displays
 	register "gfx" = "GMA_STATIC_DISPLAYS(0)"
 
-	# SATA port 0 only (HDD)
-	register "sata_port_map" = "0x1"
+	# SATA port 0 (HDD), port 1 (M.2)
+	register "sata_port_map" = "0x3"
 	register "sata_ahci" = "true"
 	register "ide_legacy_combined" = "false"
 
