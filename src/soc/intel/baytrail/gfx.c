@@ -291,8 +291,9 @@ static void set_backlight_pwm(struct device *dev, uint32_t bklt_reg, int req_hz)
 	/* Base clock is 25MHz */
 	divider = 25 * 1000 * 1000 / (16 * req_hz);
 
-	/* Do not set duty cycle (lower 16 bits). Just set the divider. */
-	write32((u32 *)(uintptr_t)(res->base + bklt_reg), divider << 16);
+	/* Set divider and default to 100% duty cycle so panel isn't dark. */
+	write32((u32 *)(uintptr_t)(res->base + bklt_reg),
+		(divider << 16) | divider);
 }
 
 static void gfx_panel_setup(struct device *dev)
