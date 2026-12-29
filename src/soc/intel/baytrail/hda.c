@@ -12,6 +12,9 @@
 #include <soc/ramstage.h>
 
 static const struct reg_script init_ops[] = {
+	/* Match stock PchInitDxe VC/QoS config before codec detection. */
+	REG_MMIO_WRITE32(RCBA_BASE_ADDRESS + 0x24, 0x80000019),
+	REG_MMIO_WRITE32(RCBA_BASE_ADDRESS + 0x28, 0x81000022),
 	/* Enable no snoop traffic. */
 	REG_PCI_OR16(0x78, 1 << 11),
 	/* Configure HDMI codec connection. */
