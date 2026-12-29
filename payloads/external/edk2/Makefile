@@ -341,7 +341,13 @@ print:
 		-e 's/s /Build:          Silent/' \
 		-e 's/t /Toolchain:      /'
 
-prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom
+gop_driver: $(EDK2_PATH)
+ifeq ($(CONFIG_EDK2_GOP_DRIVER),y)
+	cp "$(call strip_quotes,$(CONFIG_EDK2_GOP_FILE))" $(EDK2_PATH)/UefiPayloadPkg/IntelGopDriver.efi
+	cp "$(top)/src/mainboard/$(call strip_quotes,$(CONFIG_MAINBOARD_DIR))/data.vbt" $(EDK2_PATH)/UefiPayloadPkg/vbt.bin
+endif
+
+prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver
 	cd $(WORKSPACE); \
 		source $(EDK2_PATH)/edksetup.sh; \
 		unset CC; $(MAKE) -C $(EDK2_PATH)/BaseTools 2>&1; \
