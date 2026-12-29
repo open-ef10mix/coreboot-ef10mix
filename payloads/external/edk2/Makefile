@@ -347,7 +347,15 @@ ifeq ($(CONFIG_EDK2_GOP_DRIVER),y)
 	cp "$(top)/src/mainboard/$(call strip_quotes,$(CONFIG_MAINBOARD_DIR))/data.vbt" $(EDK2_PATH)/UefiPayloadPkg/vbt.bin
 endif
 
-prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver
+lvgl_simple_pointer: $(EDK2_PATH)
+ifeq ($(CONFIG_EDK2_USE_LVGL_RENDERER),y)
+	@if [ -d "$(EDK2_PATH)/LvglPkg" ] && [ -f "$(CURDIR)/patches/lvgl-simple-pointer.patch" ]; then \
+		git -C "$(EDK2_PATH)/LvglPkg" apply --reverse --check "$(CURDIR)/patches/lvgl-simple-pointer.patch" 2>/dev/null || \
+		git -C "$(EDK2_PATH)/LvglPkg" apply "$(CURDIR)/patches/lvgl-simple-pointer.patch"; \
+	fi
+endif
+
+prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver lvgl_simple_pointer
 	cd $(WORKSPACE); \
 		source $(EDK2_PATH)/edksetup.sh; \
 		unset CC; $(MAKE) -C $(EDK2_PATH)/BaseTools 2>&1; \

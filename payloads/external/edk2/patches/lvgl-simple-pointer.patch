@@ -1,0 +1,273 @@
+diff --git a/Library/LvglLib/LvglLib.inf b/Library/LvglLib/LvglLib.inf
+index 4b8cca7..3e80d1e 100644
+--- a/Library/LvglLib/LvglLib.inf
++++ b/Library/LvglLib/LvglLib.inf
+@@ -521,6 +521,7 @@
+ [Protocols]
+   gEfiGraphicsOutputProtocolGuid
+   gEfiAbsolutePointerProtocolGuid
++  gEfiSimplePointerProtocolGuid
+   gEfiSimpleTextInputExProtocolGuid
+ 
+ [BuildOptions]
+diff --git a/Library/LvglLib/LvglLibCommon.h b/Library/LvglLib/LvglLibCommon.h
+index 42dbdc5..548c57a 100644
+--- a/Library/LvglLib/LvglLibCommon.h
++++ b/Library/LvglLib/LvglLibCommon.h
+@@ -16,6 +16,7 @@
+ #include <Protocol/GraphicsOutput.h>
+ #include <Protocol/SimpleTextInEx.h>
+ #include <Protocol/AbsolutePointer.h>
++#include <Protocol/SimplePointer.h>
+ 
+ #include "LvglUefiPort.h"
+ 
+diff --git a/Library/LvglLib/lv_port_indev.c b/Library/LvglLib/lv_port_indev.c
+index 16f8827..964c2af 100644
+--- a/Library/LvglLib/lv_port_indev.c
++++ b/Library/LvglLib/lv_port_indev.c
+@@ -80,12 +80,17 @@ static lv_indev_t *indev_keypad = NULL;
+ //
+ // Pointer state -- owned exclusively by mouse_read.
+ //
+-STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *mAbsPointer   = NULL;
++STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *mAbsPointer    = NULL;
++STATIC EFI_SIMPLE_POINTER_PROTOCOL   *mSimplePointer = NULL;
+ STATIC INTN                           mLastCursorX   = 0;
+ STATIC INTN                           mLastCursorY   = 0;
+ STATIC UINT64                         mLastAbsZ      = 0;
+ STATIC INT32                          mWheelDelta    = 0;
+ STATIC BOOLEAN                        mLeftButton    = FALSE;
++STATIC BOOLEAN                        mAbsLeftBtn    = FALSE;
++STATIC BOOLEAN                        mSimpleLeftBtn = FALSE;
++STATIC INT64                          mSimpleRemX    = 0;
++STATIC INT64                          mSimpleRemY    = 0;
+ 
+ //
+ // The mouse cursor image. Hidden until an absolute pointer (mouse) is actually
+@@ -98,8 +103,10 @@ STATIC BOOLEAN                        mCursorVisible = FALSE;
+ //
+ // PR#17 lazy-binding state.
+ //
+-STATIC EFI_EVENT    mPointerNotifyEvent        = NULL;
+-STATIC VOID        *mPointerNotifyRegistration = NULL;
++STATIC EFI_EVENT    mPointerNotifyEvent              = NULL;
++STATIC VOID        *mPointerNotifyRegistration       = NULL;
++STATIC EFI_EVENT    mSimplePointerNotifyEvent        = NULL;
++STATIC VOID        *mSimplePointerNotifyRegistration = NULL;
+ 
+ /**********************
+  *   STATIC FUNCTIONS
+@@ -146,35 +153,40 @@ mouse_read (
+ {
+   EFI_STATUS                   Status;
+   EFI_ABSOLUTE_POINTER_STATE   AbsState;
++  EFI_SIMPLE_POINTER_STATE     SimpleState;
+   UINT64                       RangeX;
+   UINT64                       RangeY;
++  BOOLEAN                      HasAbs;
++  BOOLEAN                      HasSimple;
++  INTN                         PrevX;
++  INTN                         PrevY;
++  BOOLEAN                      Moved = FALSE;
+   int                          wheel_step;
+   lv_display_t                *disp;
+   INT32                        hor_res;
+   INT32                        ver_res;
+ 
+-  //
+-  // Lazy-acquire the protocol -- succeeds after USB/ConSplitter have bound.
+-  //
+   if (mAbsPointer == NULL) {
+     gBS->HandleProtocol (
+            gST->ConsoleInHandle,
+            &gEfiAbsolutePointerProtocolGuid,
+            (VOID **)&mAbsPointer);
+   }
++  if (mSimplePointer == NULL) {
++    gBS->HandleProtocol (
++           gST->ConsoleInHandle,
++           &gEfiSimplePointerProtocolGuid,
++           (VOID **)&mSimplePointer);
++  }
+ 
+-  //
+-  // Report last position + RELEASED if the protocol is still absent or the
+-  // ConSplitter's virtual range is zero (USB not yet bound).
+-  //
+-  if (mAbsPointer == NULL ||
+-      mAbsPointer->Mode->AbsoluteMaxX == 0 ||
+-      mAbsPointer->Mode->AbsoluteMaxY == 0)
+-  {
+-    //
+-    // No pointer device: keep the cursor hidden so it doesn't sit dead in the
+-    // middle of the screen.
+-    //
++  HasAbs = (mAbsPointer != NULL &&
++            mAbsPointer->Mode->AbsoluteMaxX > mAbsPointer->Mode->AbsoluteMinX &&
++            mAbsPointer->Mode->AbsoluteMaxY > mAbsPointer->Mode->AbsoluteMinY);
++  HasSimple = (mSimplePointer != NULL &&
++               mSimplePointer->Mode->ResolutionX != 0 &&
++               mSimplePointer->Mode->ResolutionY != 0);
++
++  if (!HasAbs && !HasSimple) {
+     if (mCursorVisible && (mCursorObj != NULL)) {
+       lv_obj_add_flag (mCursorObj, LV_OBJ_FLAG_HIDDEN);
+       mCursorVisible = FALSE;
+@@ -186,55 +198,63 @@ mouse_read (
+     return;
+   }
+ 
+-  RangeX = mAbsPointer->Mode->AbsoluteMaxX - mAbsPointer->Mode->AbsoluteMinX;
+-  RangeY = mAbsPointer->Mode->AbsoluteMaxY - mAbsPointer->Mode->AbsoluteMinY;
+-
+   disp    = lv_indev_get_display (indev_drv);
+   hor_res = lv_display_get_horizontal_resolution (disp);
+   ver_res = lv_display_get_vertical_resolution (disp);
++  PrevX   = mLastCursorX;
++  PrevY   = mLastCursorY;
+ 
+-  Status = mAbsPointer->GetState (mAbsPointer, &AbsState);
+-  if (!EFI_ERROR (Status)) {
+-    INTN  PrevX = mLastCursorX;
+-    INTN  PrevY = mLastCursorY;
+-
+-    //
+-    // Rescale absolute X/Y to display pixels, clamp to screen edge.
+-    //
+-    mLastCursorX = (INTN)((AbsState.CurrentX * (UINT64)hor_res) / RangeX);
+-    if (mLastCursorX > hor_res - 1) mLastCursorX = hor_res - 1;
+-    if (mLastCursorX < 0)           mLastCursorX = 0;
+-
+-    mLastCursorY = (INTN)((AbsState.CurrentY * (UINT64)ver_res) / RangeY);
+-    if (mLastCursorY > ver_res - 1) mLastCursorY = ver_res - 1;
+-    if (mLastCursorY < 0)           mLastCursorY = 0;
+-
+-    mLeftButton = (AbsState.ActiveButtons & BIT0) != 0;
++  if (HasAbs) {
++    RangeX = mAbsPointer->Mode->AbsoluteMaxX - mAbsPointer->Mode->AbsoluteMinX;
++    RangeY = mAbsPointer->Mode->AbsoluteMaxY - mAbsPointer->Mode->AbsoluteMinY;
++    Status = mAbsPointer->GetState (mAbsPointer, &AbsState);
++    if (!EFI_ERROR (Status)) {
++      mLastCursorX = (INTN)((AbsState.CurrentX * (UINT64)hor_res) / RangeX);
++      if (mLastCursorX > hor_res - 1) mLastCursorX = hor_res - 1;
++      if (mLastCursorX < 0)           mLastCursorX = 0;
++
++      mLastCursorY = (INTN)((AbsState.CurrentY * (UINT64)ver_res) / RangeY);
++      if (mLastCursorY > ver_res - 1) mLastCursorY = ver_res - 1;
++      if (mLastCursorY < 0)           mLastCursorY = 0;
++
++      mAbsLeftBtn = (AbsState.ActiveButtons & BIT0) != 0;
++      mWheelDelta += (INT32)((INT64)AbsState.CurrentZ - (INT64)mLastAbsZ);
++      mLastAbsZ    = AbsState.CurrentZ;
++      Moved = TRUE;
++    }
++  }
+ 
+-    //
+-    // Reveal the cursor only on genuine pointer activity (movement or a
+-    // button). A non-zero range alone is not enough: the ConSplitter exposes a
+-    // virtual absolute pointer with a valid range even when no physical mouse
+-    // is attached. Gating on real motion/click ensures a mouseless machine
+-    // never shows a dead cursor stuck in the middle of the screen.
+-    //
+-    if (!mCursorVisible && (mCursorObj != NULL) &&
+-        ((mLastCursorX != PrevX) || (mLastCursorY != PrevY) || mLeftButton))
+-    {
+-      lv_obj_clear_flag (mCursorObj, LV_OBJ_FLAG_HIDDEN);
+-      mCursorVisible = TRUE;
++  if (HasSimple) {
++    Status = mSimplePointer->GetState (mSimplePointer, &SimpleState);
++    if (!EFI_ERROR (Status)) {
++      INT64 ResX = (INT64)mSimplePointer->Mode->ResolutionX;
++      INT64 ResY = (INT64)mSimplePointer->Mode->ResolutionY;
++      INT64 NumX = (INT64)SimpleState.RelativeMovementX * 8 + mSimpleRemX;
++      INT64 NumY = (INT64)SimpleState.RelativeMovementY * 8 + mSimpleRemY;
++
++      mLastCursorX += (INTN)(NumX / ResX);
++      mLastCursorY += (INTN)(NumY / ResY);
++      mSimpleRemX   = NumX % ResX;
++      mSimpleRemY   = NumY % ResY;
++
++      if (mLastCursorX > hor_res - 1) mLastCursorX = hor_res - 1;
++      if (mLastCursorX < 0)           mLastCursorX = 0;
++      if (mLastCursorY > ver_res - 1) mLastCursorY = ver_res - 1;
++      if (mLastCursorY < 0)           mLastCursorY = 0;
++
++      mSimpleLeftBtn = SimpleState.LeftButton;
++      Moved = TRUE;
+     }
++  }
+ 
+-    //
+-    // Accumulate wheel delta from Z axis.
+-    // UsbMouseAbsolutePointerDxe clamps CurrentZ to [0, AbsoluteMaxZ=1024]
+-    // and integrates the HID wheel byte each interrupt, so the delta between
+-    // successive reads is the wheel motion since the last frame.
+-    //
+-    mWheelDelta += (INT32)((INT64)AbsState.CurrentZ - (INT64)mLastAbsZ);
+-    mLastAbsZ    = AbsState.CurrentZ;
++  mLeftButton = mAbsLeftBtn || mSimpleLeftBtn;
++
++  if (Moved && !mCursorVisible && (mCursorObj != NULL) &&
++      ((mLastCursorX != PrevX) || (mLastCursorY != PrevY) || mLeftButton))
++  {
++    lv_obj_clear_flag (mCursorObj, LV_OBJ_FLAG_HIDDEN);
++    mCursorVisible = TRUE;
+   }
+-  // On EFI_NOT_READY (no state change since last call) keep last values.
+ 
+   data->point.x = (lv_coord_t)mLastCursorX;
+   data->point.y = (lv_coord_t)mLastCursorY;
+@@ -388,6 +408,12 @@ OnPointerProtocolInstalled (
+            &gEfiAbsolutePointerProtocolGuid,
+            (VOID **)&mAbsPointer);
+   }
++  if (mSimplePointer == NULL) {
++    gBS->HandleProtocol (
++           gST->ConsoleInHandle,
++           &gEfiSimplePointerProtocolGuid,
++           (VOID **)&mSimplePointer);
++  }
+ }
+ 
+ /**********************
+@@ -438,7 +464,11 @@ void lv_port_indev_init (lv_display_t *disp)
+     mLastCursorY = ver_res / 2;
+     mWheelDelta  = 0;
+     mLastAbsZ    = 0;
+-    mLeftButton  = FALSE;
++    mLeftButton    = FALSE;
++    mAbsLeftBtn    = FALSE;
++    mSimpleLeftBtn = FALSE;
++    mSimpleRemX    = 0;
++    mSimpleRemY    = 0;
+   }
+ 
+   //
+@@ -467,6 +497,25 @@ void lv_port_indev_init (lv_display_t *disp)
+              &mPointerNotifyRegistration);
+     }
+   }
++
++  gBS->HandleProtocol (
++         gST->ConsoleInHandle,
++         &gEfiSimplePointerProtocolGuid,
++         (VOID **)&mSimplePointer);
++  if (mSimplePointerNotifyEvent == NULL) {
++    Status = gBS->CreateEvent (
++                   EVT_NOTIFY_SIGNAL,
++                   TPL_CALLBACK,
++                   OnPointerProtocolInstalled,
++                   NULL,
++                   &mSimplePointerNotifyEvent);
++    if (!EFI_ERROR (Status)) {
++      gBS->RegisterProtocolNotify (
++             &gEfiSimplePointerProtocolGuid,
++             mSimplePointerNotifyEvent,
++             &mSimplePointerNotifyRegistration);
++    }
++  }
+ }
+ 
+ void lv_uefi_keypad_drain (void)
