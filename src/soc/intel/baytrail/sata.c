@@ -10,10 +10,21 @@
 #include <device/device.h>
 #include <device/pci.h>
 #include <device/pci_ids.h>
+#include <option.h>
 
 #include "chip.h"
 
 typedef struct soc_intel_baytrail_config config_t;
+
+static bool sata_use_ahci(const config_t *config)
+{
+	return get_uint_option("sata_ahci", config->sata_ahci);
+}
+
+static bool sata_use_ide_legacy(const config_t *config)
+{
+	return get_uint_option("ide_legacy_combined", config->ide_legacy_combined);
+}
 
 static inline void sir_write(struct device *dev, int idx, u32 value)
 {
@@ -28,11 +39,13 @@ static void sata_init(struct device *dev)
 	u16 reg16;
 	u8  reg8;
 
+	const bool ahci = sata_use_ahci(config);
+
 	printk(BIOS_DEBUG, "SATA: Initializing...\n");
 
-	if (!config->sata_ahci) {
+	if (!ahci) {
 		/* Set legacy or native decoding mode */
-		if (config->ide_legacy_combined) {
+		if (sata_use_ide_legacy(config)) {
 			reg8 = pci_read_config8(dev, 0x09);
 			reg8 &= ~0x5;
 			pci_write_config8(dev, 0x09, reg8);
@@ -70,7 +83,7 @@ static void sata_init(struct device *dev)
 	reg16 |= config->sata_port_map;
 	pci_write_config16(dev, 0x92, reg16);
 
-	if (config->sata_ahci) {
+	if (ahci) {
 		u8 *abar = (u8 *)pci_read_config32(dev, PCI_BASE_ADDRESS_5);
 
 		/* Enable CR memory space decoding */
@@ -158,7 +171,7 @@ static void sata_enable(struct device *dev)
 	reg16 = pci_read_config16(dev, 0x90);
 	reg16 &= ~0x03e0;
 	reg16 |= (config->sata_port_map ^ 0x3) << 8;
-	if (config->sata_ahci)
+	if (sata_use_ahci(config))
 		reg16 |= 0x60;
 	pci_write_config16(dev, 0x90, reg16);
 
