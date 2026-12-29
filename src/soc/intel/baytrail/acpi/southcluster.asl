@@ -228,6 +228,7 @@ Method (_OSC, 4)
 	}
 }
 
+#if !CONFIG(BOARD_ECS_EF10MIX)
 /* IOSF MBI Interface for kernel access */
 Device (IOSF)
 {
@@ -257,6 +258,7 @@ Device (IOSF)
 #endif
 	}
 }
+#endif
 
 /* LPC Bridge 0:1f.0 */
 #include "lpc.asl"
