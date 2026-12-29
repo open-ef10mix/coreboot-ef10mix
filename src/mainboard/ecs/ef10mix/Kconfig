@@ -30,4 +30,10 @@ config ENABLE_BUILTIN_COM1
 config HPET_MIN_TICKS
 	default 0x80
 
+config INTEL_GMA_BCLV_OFFSET
+	default 0x1e1254
+
+config INTEL_GMA_BCLM_OFFSET
+	default 0x1e1256
+
 endif # BOARD_ECS_EF10MIX
