@@ -1,0 +1,35 @@
+diff --git a/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.c b/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.c
+index d31665c25d..ae68ef77f9 100644
+--- a/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.c
++++ b/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.c
+@@ -249,7 +249,7 @@ PS2MouseSetSampleRate (
+     return Status;
+   }
+ 
+-  Status = Out8042AuxData (SampleRateTbl[SampleRate]);
++  Status = Out8042AuxCommand (SampleRateTbl[SampleRate], FALSE);
+ 
+   return Status;
+ }
+@@ -276,7 +276,7 @@ PS2MouseSetResolution (
+     return Status;
+   }
+ 
+-  Status = Out8042AuxData (ResolutionTbl[Resolution]);
++  Status = Out8042AuxCommand (ResolutionTbl[Resolution], FALSE);
+ 
+   return Status;
+ }
+diff --git a/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.h b/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.h
+index d6fc0cc8c7..e8f7eb9575 100644
+--- a/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.h
++++ b/MdeModulePkg/Bus/Isa/Ps2MouseDxe/CommPs2.h
+@@ -21,7 +21,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ #define PS2_PROCESS_PACKET  2
+ 
+ #define TIMEOUT      50000
+-#define BAT_TIMEOUT  500000
++#define BAT_TIMEOUT  1500000
+ 
+ //
+ // 8042 I/O Port
