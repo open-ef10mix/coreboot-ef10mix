@@ -13,6 +13,7 @@
 #include <cpu/x86/mtrr.h>
 #include <cpu/x86/smm.h>
 #include <device/device.h>
+#include <option.h>
 #include <reg_script.h>
 #include <soc/iosf.h>
 #include <soc/msr.h>
@@ -44,8 +45,8 @@ static void soc_core_init(struct device *cpu)
 	if (lapicid())
 		enable_turbo();
 
-	/* Set virtualization based on Kconfig option */
-	set_vmx_and_lock();
+	set_feature_ctrl_vmx_arg(get_uint_option("vmx", CONFIG(ENABLE_VMX)));
+	set_feature_ctrl_lock();
 
 	/* Set core MSRs */
 	reg_script_run(core_msr_script);
