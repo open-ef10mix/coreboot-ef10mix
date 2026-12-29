@@ -1,0 +1,419 @@
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/CfrSetupMenuDxe.inf b/UefiPayloadPkg/CfrSetupMenuDxe/CfrSetupMenuDxe.inf
+index ceaa96bee3..e4d5f4233d 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/CfrSetupMenuDxe.inf
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/CfrSetupMenuDxe.inf
+@@ -20,6 +20,7 @@
+   SetupMenuCfr.c
+   SetupMenuHii.c
+   SetupMenuVfr.Vfr
++  SysInfoVfr.Vfr
+   SetupMenuStrings.uni
+ 
+ [Packages]
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.c b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.c
+index 4c47531505..ce89be4739 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.c
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.c
+@@ -67,6 +67,28 @@ CfrSetupMenuEntryPoint (
+                                   );
+   ASSERT (mSetupMenuPrivate.HiiHandle != NULL);
+ 
++  if (CfrHasSysInfoForm ()) {
++    mSysInfoDriverHandle = NULL;
++    Status = gBS->InstallMultipleProtocolInterfaces (
++                    &mSysInfoDriverHandle,
++                    &gEfiDevicePathProtocolGuid,
++                    &mSysInfoHiiVendorDevicePath,
++                    &gEfiHiiConfigAccessProtocolGuid,
++                    &mSetupMenuPrivate.ConfigAccess,
++                    NULL
++                    );
++    ASSERT_EFI_ERROR (Status);
++
++    mSysInfoHiiHandle = HiiAddPackages (
++                          &mSysInfoFormsetGuid,
++                          mSysInfoDriverHandle,
++                          SysInfoVfrBin,
++                          CfrSetupMenuDxeStrings,
++                          NULL
++                          );
++    ASSERT (mSysInfoHiiHandle != NULL);
++  }
++
+   //
+   // Insert runtime components from bootloader's CFR table.
+   //
+@@ -113,6 +135,18 @@ CfrSetupMenuUnload (
+   // Remove our HII data
+   //
+   HiiRemovePackages (mSetupMenuPrivate.HiiHandle);
++  if (mSysInfoHiiHandle != NULL) {
++    gBS->UninstallMultipleProtocolInterfaces (
++           mSysInfoDriverHandle,
++           &gEfiDevicePathProtocolGuid,
++           &mSysInfoHiiVendorDevicePath,
++           &gEfiHiiConfigAccessProtocolGuid,
++           &mSetupMenuPrivate.ConfigAccess,
++           NULL
++           );
++    HiiRemovePackages (mSysInfoHiiHandle);
++    mSysInfoHiiHandle = NULL;
++  }
+ 
+   CfrCleanupLockAtBoot ();
+ 
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.h b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.h
+index 568226b7d8..4f4a8b0b12 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.h
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.h
+@@ -19,6 +19,7 @@
+ extern EDKII_VARIABLE_POLICY_PROTOCOL  *mVariablePolicy;
+ 
+ extern UINT8  SetupMenuVfrBin[];
++extern UINT8  SysInfoVfrBin[];
+ 
+ #define SETUP_MENU_CALLBACK_DATA_SIGNATURE SIGNATURE_32 ('D', 'M', 'C', 'B')
+ 
+@@ -45,6 +46,10 @@ typedef struct {
+ extern SETUP_MENU_CALLBACK_DATA  mSetupMenuPrivate;
+ extern EFI_GUID                  mSetupMenuFormsetGuid;
+ extern HII_VENDOR_DEVICE_PATH    mSetupMenuHiiVendorDevicePath;
++extern EFI_GUID                  mSysInfoFormsetGuid;
++extern HII_VENDOR_DEVICE_PATH    mSysInfoHiiVendorDevicePath;
++extern EFI_HII_HANDLE            mSysInfoHiiHandle;
++extern EFI_HANDLE                mSysInfoDriverHandle;
+ 
+ /**
+   Create runtime components by iterating CFR forms.
+@@ -56,6 +61,12 @@ CfrCreateRuntimeComponents (
+   VOID
+   );
+ 
++BOOLEAN
++EFIAPI
++CfrHasSysInfoForm (
++  VOID
++  );
++
+ /**
+   Register a ReadyToBoot callback that write-locks CFR variables marked
+   CFR_OPTFLAG_LOCK_AT_BOOT.
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuHii.c b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuHii.c
+index e725894a40..5d806e8bd4 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuHii.c
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuHii.c
+@@ -30,7 +30,10 @@ SETUP_MENU_CALLBACK_DATA  mSetupMenuPrivate = {
+   }
+ };
+ 
+-EFI_GUID  mSetupMenuFormsetGuid = SETUP_MENU_FORMSET_GUID;
++EFI_GUID        mSetupMenuFormsetGuid = SETUP_MENU_FORMSET_GUID;
++EFI_GUID        mSysInfoFormsetGuid   = SYSINFO_FORMSET_GUID;
++EFI_HII_HANDLE  mSysInfoHiiHandle     = NULL;
++EFI_HANDLE      mSysInfoDriverHandle  = NULL;
+ 
+ HII_VENDOR_DEVICE_PATH  mSetupMenuHiiVendorDevicePath = {
+   {
+@@ -54,6 +57,28 @@ HII_VENDOR_DEVICE_PATH  mSetupMenuHiiVendorDevicePath = {
+   }
+ };
+ 
++HII_VENDOR_DEVICE_PATH  mSysInfoHiiVendorDevicePath = {
++  {
++    {
++      HARDWARE_DEVICE_PATH,
++      HW_VENDOR_DP,
++      {
++        (UINT8) (sizeof (VENDOR_DEVICE_PATH)),
++        (UINT8) ((sizeof (VENDOR_DEVICE_PATH)) >> 8)
++      }
++    },
++    SYSINFO_FORMSET_GUID
++  },
++  {
++    END_DEVICE_PATH_TYPE,
++    END_ENTIRE_DEVICE_PATH_SUBTYPE,
++    {
++      (UINT8) (END_DEVICE_PATH_LENGTH),
++      (UINT8) ((END_DEVICE_PATH_LENGTH) >> 8)
++    }
++  }
++};
++
+ /**
+   Parses a HII config string for the variable name.
+   1. Find offset of "NAME=" value.
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuNVDataStruc.h b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuNVDataStruc.h
+index 1e3b2a80e1..af1b29641d 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuNVDataStruc.h
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuNVDataStruc.h
+@@ -14,6 +14,11 @@
+     0x93E6FCD9, 0x8E17, 0x43DF, { 0xB7, 0xF0, 0x91, 0x3E, 0x58, 0xB1, 0xA7, 0x89 } \
+   }
+ 
++#define SYSINFO_FORMSET_GUID \
++  { \
++    0x4F6B2E11, 0x9C34, 0x4A7D, { 0xA2, 0x18, 0x5E, 0x73, 0xB9, 0x0D, 0xC4, 0x26 } \
++  }
++
+ #define SETUP_MENU_FORM_ID   0x0001
+ #define LABEL_RT_COMP_START  0x0001
+ #define CFR_COMPONENT_START  0x1000
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuStrings.uni b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuStrings.uni
+index 708e224e5f..1ecade8c27 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuStrings.uni
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuStrings.uni
+@@ -9,6 +9,10 @@
+                             #language fr-FR  "Platform Setup Menu"
+ #string STR_CFR_MENU_HELP   #language en-US  "This menu lets you configure the bootloader options"
+                             #language fr-FR  "This menu lets you configure the bootloader options"
++#string STR_SYSINFO_TITLE   #language en-US  "System Information"
++                            #language fr-FR  "System Information"
++#string STR_SYSINFO_HELP    #language en-US  "View firmware, processor, memory, flash, and storage information"
++                            #language fr-FR  "View firmware, processor, memory, flash, and storage information"
+ #string STR_EMPTY_STRING    #language en-US  ""
+                             #language fr-FR  ""
+ #string STR_INVALID_STRING  #language en-US  "INVALID"
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SysInfoVfr.Vfr b/UefiPayloadPkg/CfrSetupMenuDxe/SysInfoVfr.Vfr
+new file mode 100644
+index 0000000000..0866af36cd
+--- /dev/null
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SysInfoVfr.Vfr
+@@ -0,0 +1,26 @@
++/** @file
++  System Information formset.
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++
++**/
++
++#include <Uefi/UefiMultiPhase.h>
++#include <Guid/HiiPlatformSetupFormset.h>
++#include "SetupMenuNVDataStruc.h"
++
++formset
++  guid      = SYSINFO_FORMSET_GUID,
++  title     = STRING_TOKEN(STR_SYSINFO_TITLE),
++  help      = STRING_TOKEN(STR_SYSINFO_HELP),
++  classguid = EFI_HII_PLATFORM_SETUP_FORMSET_GUID,
++
++  form formid = SETUP_MENU_FORM_ID,
++    title = STRING_TOKEN(STR_SYSINFO_TITLE);
++
++    label LABEL_RT_COMP_START;
++    label LABEL_RT_COMP_END;
++
++  endform;
++
++endformset;
+diff --git a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
+index ec00cbb..fca025b 100644
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
+@@ -28,6 +28,7 @@ typedef struct _CFR_LOCK_AT_BOOT_ENTRY {
+ } CFR_LOCK_AT_BOOT_ENTRY;
+ 
+ STATIC CFR_LOCK_AT_BOOT_ENTRY  *mLockAtBootList  = NULL;
++STATIC EFI_HII_HANDLE          mActiveHiiHandle = NULL;
+ STATIC EFI_EVENT               mLockAtBootEvent = NULL;
+ STATIC BOOLEAN                 mLockAtBootApplied = FALSE;
+ 
+@@ -202,7 +203,7 @@ CfrConvertVarBinaryToStrings (
+ 
+   if (HiiStringId != NULL) {
+     *HiiStringId = HiiSetString (
+-                     mSetupMenuPrivate.HiiHandle,
++                     (mActiveHiiHandle != NULL) ? mActiveHiiHandle : mSetupMenuPrivate.HiiHandle,
+                      0,
+                      *UnicodeString,
+                      NULL
+@@ -926,7 +927,7 @@ CfrProcessCharacterOption (
+       CfrConvertVarBinaryToStrings (CfrDefaultValue, &HiiDefaultValue, &HiiDefaultValueId);
+       HiiDefaultValueLengthChars = CfrDefaultValue->data_length;
+     } else {
+-      HiiDefaultValue = HiiGetString (mSetupMenuPrivate.HiiHandle, STRING_TOKEN (STR_INVALID_STRING), NULL);
++      HiiDefaultValue = HiiGetString ((mActiveHiiHandle != NULL) ? mActiveHiiHandle : mSetupMenuPrivate.HiiHandle, STRING_TOKEN (STR_INVALID_STRING), NULL);
+       HiiDefaultValueId = STRING_TOKEN (STR_INVALID_STRING);
+       HiiDefaultValueLengthChars = StrLen (HiiDefaultValue) + 1;
+     }
+@@ -1043,6 +1044,43 @@ CfrProcessCharacterOption (
+   *ProcessedLength += Option->size;
+ }
+ 
++STATIC
++BOOLEAN
++CfrFormIsSysInfo (
++  IN CFR_OPTION_FORM  *CfrFormHob
++  )
++{
++  UINTN          Offset;
++  CFR_VARBINARY  *Name;
++
++  Offset = sizeof (CFR_OPTION_FORM);
++  Name   = CfrExtractVarBinary ((UINT8 *)CfrFormHob, &Offset, CB_TAG_CFR_VARCHAR_UI_NAME);
++  if ((Name == NULL) || (Name->data == NULL)) {
++    return FALSE;
++  }
++
++  return (AsciiStrCmp ((CHAR8 *)Name->data, "System Information") == 0);
++}
++
++BOOLEAN
++EFIAPI
++CfrHasSysInfoForm (
++  VOID
++  )
++{
++  EFI_HOB_GUID_TYPE  *GuidHob;
++
++  GuidHob = GetFirstGuidHob (&gEfiCfrSetupMenuFormGuid);
++  while (GuidHob != NULL) {
++    if (CfrFormIsSysInfo (GET_GUID_HOB_DATA (GuidHob))) {
++      return TRUE;
++    }
++    GuidHob = GetNextGuidHob (&gEfiCfrSetupMenuFormGuid, GET_NEXT_HOB (GuidHob));
++  }
++
++  return FALSE;
++}
++
+ /**
+   Create runtime components by iterating CFR forms.
+ 
+@@ -1055,6 +1093,10 @@ CfrCreateRuntimeComponents (
+ {
+   VOID                *StartOpCodeHandle;
+   VOID                *EndOpCodeHandle;
++  VOID                *SysInfoStartHandle;
++  VOID                *SysInfoEndHandle;
++  VOID                *TargetHandle;
++  BOOLEAN             IsSysInfo;
+   EFI_IFR_GUID_LABEL  *StartLabel;
+   EFI_IFR_GUID_LABEL  *EndLabel;
+   EFI_HOB_GUID_TYPE   *GuidHob;
+@@ -1095,19 +1137,40 @@ CfrCreateRuntimeComponents (
+   EndLabel->ExtendOpCode = EFI_IFR_EXTEND_OP_LABEL;
+   EndLabel->Number       = LABEL_RT_COMP_END;
+ 
++  SysInfoStartHandle = NULL;
++  SysInfoEndHandle   = NULL;
++  if (mSysInfoHiiHandle != NULL) {
++    SysInfoStartHandle = HiiAllocateOpCodeHandle ();
++    SysInfoEndHandle   = HiiAllocateOpCodeHandle ();
++    StartLabel = (EFI_IFR_GUID_LABEL *)HiiCreateGuidOpCode (SysInfoStartHandle, &gEfiIfrTianoGuid, NULL, sizeof (EFI_IFR_GUID_LABEL));
++    StartLabel->ExtendOpCode = EFI_IFR_EXTEND_OP_LABEL;
++    StartLabel->Number       = LABEL_RT_COMP_START;
++    EndLabel = (EFI_IFR_GUID_LABEL *)HiiCreateGuidOpCode (SysInfoEndHandle, &gEfiIfrTianoGuid, NULL, sizeof (EFI_IFR_GUID_LABEL));
++    EndLabel->ExtendOpCode = EFI_IFR_EXTEND_OP_LABEL;
++    EndLabel->Number       = LABEL_RT_COMP_END;
++  }
++
+   //
+   // For each HOB, create forms
+   //
+   GuidHob = GetFirstGuidHob (&gEfiCfrSetupMenuFormGuid);
+   while (GuidHob != NULL) {
+     CfrFormHob = GET_GUID_HOB_DATA (GuidHob);
++    IsSysInfo  = (mSysInfoHiiHandle != NULL) && CfrFormIsSysInfo (CfrFormHob);
++    TargetHandle     = IsSysInfo ? SysInfoStartHandle : StartOpCodeHandle;
++    mActiveHiiHandle = IsSysInfo ? mSysInfoHiiHandle : mSetupMenuPrivate.HiiHandle;
+ 
+     ProcessedLength = 0;
+-    CfrProcessFormOption (
+-      CfrFormHob,
+-      StartOpCodeHandle,
+-      &ProcessedLength
+-      );
++    if (IsSysInfo) {
++      ProcessedLength = sizeof (CFR_OPTION_FORM);
++      CfrExtractVarBinary ((UINT8 *)CfrFormHob, &ProcessedLength, CB_TAG_CFR_VARCHAR_UI_NAME);
++    } else {
++      CfrProcessFormOption (
++        CfrFormHob,
++        TargetHandle,
++        &ProcessedLength
++        );
++    }
+ 
+     //
+     // Process form tree
+@@ -1120,7 +1183,7 @@ CfrCreateRuntimeComponents (
+           DEBUG ((DEBUG_INFO, "CFR: Nested form, will produce subtitle\n"));
+           CfrProcessFormOption (
+             (CFR_OPTION_FORM *)CfrFormData,
+-            StartOpCodeHandle,
++            TargetHandle,
+             &ProcessedLength
+             );
+           break;
+@@ -1129,7 +1192,7 @@ CfrCreateRuntimeComponents (
+         case CB_TAG_CFR_OPTION_BOOL:
+           CfrProcessNumericOption (
+             (CFR_OPTION_NUMERIC *)CfrFormData,
+-            StartOpCodeHandle,
++            TargetHandle,
+             &ProcessedLength
+             );
+           break;
+@@ -1137,7 +1200,7 @@ CfrCreateRuntimeComponents (
+         case CB_TAG_CFR_OPTION_COMMENT:
+           CfrProcessCharacterOption (
+             (CFR_OPTION_VARCHAR *)CfrFormData,
+-            StartOpCodeHandle,
++            TargetHandle,
+             &ProcessedLength
+             );
+           break;
+@@ -1154,14 +1217,16 @@ CfrCreateRuntimeComponents (
+       }
+     }
+ 
+-    TempHiiBuffer = HiiCreateSubTitleOpCode (
+-                      StartOpCodeHandle,
+-                      STRING_TOKEN (STR_EMPTY_STRING),
+-                      0,
+-                      0,
+-                      0
+-                  );
+-    ASSERT (TempHiiBuffer != NULL);
++    if (!IsSysInfo) {
++      TempHiiBuffer = HiiCreateSubTitleOpCode (
++                        TargetHandle,
++                        STRING_TOKEN (STR_EMPTY_STRING),
++                        0,
++                        0,
++                        0
++                    );
++      ASSERT (TempHiiBuffer != NULL);
++    }
+ 
+     GuidHob = GetNextGuidHob (&gEfiCfrSetupMenuFormGuid, GET_NEXT_HOB (GuidHob));
+   }
+@@ -1169,6 +1234,7 @@ CfrCreateRuntimeComponents (
+   //
+   // Submit updates
+   //
++  mActiveHiiHandle = mSetupMenuPrivate.HiiHandle;
+   Status = HiiUpdateForm (
+              mSetupMenuPrivate.HiiHandle,
+              &mSetupMenuFormsetGuid,
+@@ -1178,6 +1244,19 @@ CfrCreateRuntimeComponents (
+              );
+   ASSERT_EFI_ERROR (Status);
+ 
++  if (mSysInfoHiiHandle != NULL) {
++    Status = HiiUpdateForm (
++               mSysInfoHiiHandle,
++               &mSysInfoFormsetGuid,
++               SETUP_MENU_FORM_ID,
++               SysInfoStartHandle,
++               SysInfoEndHandle
++               );
++    ASSERT_EFI_ERROR (Status);
++    HiiFreeOpCodeHandle (SysInfoStartHandle);
++    HiiFreeOpCodeHandle (SysInfoEndHandle);
++  }
++
+   HiiFreeOpCodeHandle (StartOpCodeHandle);
+   HiiFreeOpCodeHandle (EndOpCodeHandle);
+ }
