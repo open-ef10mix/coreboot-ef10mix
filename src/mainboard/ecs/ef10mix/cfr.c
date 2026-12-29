@@ -562,6 +562,17 @@ static const struct sm_object info_sata1 = SM_DECLARE_VARCHAR({
 	.ui_name	= "SATA Port 1",
 }, WITH_CALLBACK(update_sata_port1));
 
+static const struct sm_object boot_display = SM_DECLARE_ENUM({
+	.opt_name	= "boot_display",
+	.ui_name	= "Primary Boot Display",
+	.ui_helptext	= "Select preferred pre-OS display output (requires reboot).",
+	.default_value	= 0,
+	.values		= (const struct sm_enum_value[]) {
+				{ "HDMI First",		0 },
+				{ "Internal eDP First",	1 },
+				SM_ENUM_VALUE_END },
+});
+
 static const struct sm_object bios_lock = SM_DECLARE_BOOL({
 	.opt_name	= "bios_lock",
 	.ui_name	= "BIOS Lock",
@@ -607,6 +618,7 @@ static struct sm_obj_form storage_group = {
 static struct sm_obj_form graphics_group = {
 	.ui_name = "Graphics",
 	.obj_list = (const struct sm_object *[]) {
+		&boot_display,
 		&igd_dvmt,
 		&igd_gtt_size,
 		&igd_aperture,
