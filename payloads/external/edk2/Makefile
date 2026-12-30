@@ -383,6 +383,12 @@ edk2_cfr_sysinfo_formset: $(EDK2_PATH)
 		git -C "$(EDK2_PATH)" apply "$(CURDIR)/patches/edk2-cfr-sysinfo-formset.patch"; \
 	fi
 
+edk2_cfr_sysinfo_sata: edk2_cfr_sysinfo_formset
+	@if [ -d "$(EDK2_PATH)/UefiPayloadPkg/CfrSetupMenuDxe" ] && [ -f "$(CURDIR)/patches/edk2-cfr-sysinfo-sata.patch" ]; then \
+		git -C "$(EDK2_PATH)" apply --reverse --check "$(CURDIR)/patches/edk2-cfr-sysinfo-sata.patch" 2>/dev/null || \
+		git -C "$(EDK2_PATH)" apply "$(CURDIR)/patches/edk2-cfr-sysinfo-sata.patch"; \
+	fi
+
 edk2_gop_boot_display: $(EDK2_PATH)
 ifeq ($(CONFIG_EDK2_GOP_DRIVER),y)
 	@if [ -d "$(EDK2_PATH)/UefiPayloadPkg/PlatformGopPolicy" ] && [ -f "$(CURDIR)/patches/edk2-gop-boot-display.patch" ]; then \
@@ -391,7 +397,7 @@ ifeq ($(CONFIG_EDK2_GOP_DRIVER),y)
 	fi
 endif
 
-prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver lvgl_simple_pointer edk2_ps2_mouse_enum edk2_ps2_mouse_comm edk2_cfr_readonly_text edk2_cfr_sysinfo_formset edk2_gop_boot_display
+prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) checktools logo ipxe_rom gop_driver lvgl_simple_pointer edk2_ps2_mouse_enum edk2_ps2_mouse_comm edk2_cfr_readonly_text edk2_cfr_sysinfo_formset edk2_cfr_sysinfo_sata edk2_gop_boot_display
 	cd $(WORKSPACE); \
 		source $(EDK2_PATH)/edksetup.sh; \
 		unset CC; $(MAKE) -C $(EDK2_PATH)/BaseTools 2>&1; \

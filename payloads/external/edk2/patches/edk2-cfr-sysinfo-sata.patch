@@ -1,0 +1,308 @@
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/CfrSetupMenuDxe.inf
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/CfrSetupMenuDxe.inf
+@@ -37,6 +37,7 @@
+   HiiLib
+   HobLib
+   MemoryAllocationLib
++  PrintLib
+   VariablePolicyHelperLib
+   UefiHiiServicesLib
+   UefiLib
+@@ -49,11 +50,14 @@
+   gEficorebootNvDataGuid
+   gEfiHiiPlatformSetupFormsetGuid               ## CONSUMES ## GUID (Indicate the formset class guid to be displayed)
+   gEfiIfrTianoGuid                              ## CONSUMES ## GUID (Extended IFR Guid Opcode)
++  gEfiDiskInfoAhciInterfaceGuid                 ## CONSUMES
++  gEfiDiskInfoIdeInterfaceGuid                  ## CONSUMES
+ 
+ [Protocols]
+   gEfiDevicePathProtocolGuid        ## PRODUCES
+   gEfiHiiConfigAccessProtocolGuid   ## PRODUCES
+   gEdkiiVariablePolicyProtocolGuid  ## SOMETIMES_CONSUMES
++  gEfiDiskInfoProtocolGuid          ## SOMETIMES_CONSUMES
+ 
+ [Depex]
+   gEfiVariableArchProtocolGuid  AND
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.c
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.c
+@@ -103,6 +103,11 @@
+     DEBUG ((DEBUG_WARN, "CFR: Failed to register lock-at-boot event!\n"));
+   }
+ 
++  Status = CfrRegisterSataInfoEvent ();
++  if (EFI_ERROR (Status)) {
++    DEBUG ((DEBUG_WARN, "CFR: Failed to register SATA info event!\n"));
++  }
++
+   return EFI_SUCCESS;
+ }
+ 
+@@ -148,6 +153,7 @@
+     mSysInfoHiiHandle = NULL;
+   }
+ 
++  CfrCleanupSataInfoEvent ();
+   CfrCleanupLockAtBoot ();
+ 
+   return Status;
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.h
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenu.h
+@@ -88,6 +88,18 @@
+   VOID
+   );
+ 
++EFI_STATUS
++EFIAPI
++CfrRegisterSataInfoEvent (
++  VOID
++  );
++
++VOID
++EFIAPI
++CfrCleanupSataInfoEvent (
++  VOID
++  );
++
+ /**
+   This function allows a caller to extract the current configuration for one
+   or more named elements from the target driver.
+--- a/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
++++ b/UefiPayloadPkg/CfrSetupMenuDxe/SetupMenuCfr.c
+@@ -15,12 +15,14 @@
+ #include <Library/HiiLib.h>
+ #include <Library/HobLib.h>
+ #include <Library/MemoryAllocationLib.h>
++#include <Library/PrintLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
+ #include <Library/UefiLib.h>
+ #include <Library/VariablePolicyHelperLib.h>
+ #include <Library/UefiRuntimeServicesTableLib.h>
+ #include <Guid/CfrSetupMenuGuid.h>
+ #include <Guid/VariableFormat.h>
++#include <Protocol/DiskInfo.h>
+ 
+ typedef struct _CFR_LOCK_AT_BOOT_ENTRY {
+   struct _CFR_LOCK_AT_BOOT_ENTRY  *Next;
+@@ -31,6 +33,9 @@
+ STATIC EFI_HII_HANDLE          mActiveHiiHandle = NULL;
+ STATIC EFI_EVENT               mLockAtBootEvent = NULL;
+ STATIC BOOLEAN                 mLockAtBootApplied = FALSE;
++STATIC EFI_STRING_ID           mSataPortStringIds[2] = { 0, 0 };
++STATIC EFI_EVENT               mDiskInfoEvent = NULL;
++STATIC VOID                    *mDiskInfoReg = NULL;
+ 
+ /**
+   Queue a CFR option variable to be write-locked at ReadyToBoot.
+@@ -172,6 +177,197 @@
+   mLockAtBootApplied = FALSE;
+ }
+ 
++STATIC
++VOID
++CfrTrimAsciiSpaces (
++  IN OUT CHAR8  *Str
++  )
++{
++  UINTN  Len;
++  UINTN  Start;
++
++  Len   = AsciiStrLen (Str);
++  Start = 0;
++  while ((Len > 0) && ((Str[Len - 1] == ' ') || (Str[Len - 1] == '\t'))) {
++    Str[--Len] = '\0';
++  }
++
++  while ((Str[Start] == ' ') || (Str[Start] == '\t')) {
++    Start++;
++  }
++
++  if (Start > 0) {
++    CopyMem (Str, Str + Start, Len - Start + 1);
++  }
++}
++
++STATIC
++VOID
++CfrUpdateSataPortStrings (
++  VOID
++  )
++{
++  EFI_STATUS              Status;
++  UINTN                   HandleCount;
++  EFI_HANDLE              *Handles;
++  UINTN                   Index;
++  EFI_DISK_INFO_PROTOCOL  *DiskInfo;
++  BOOLEAN                 IsAhci;
++  BOOLEAN                 IsIde;
++  UINT32                  IdeChannel;
++  UINT32                  IdeDevice;
++  UINT32                  Port;
++  UINT16                  IdentifyWords[256];
++  UINT32                  IdentifySize;
++  CHAR8                   Model[41];
++  UINTN                   WordIdx;
++  UINT64                  Sectors;
++  UINT64                  Gb;
++  CHAR16                  Text[80];
++
++  if ((mSysInfoHiiHandle == NULL) ||
++      ((mSataPortStringIds[0] == 0) && (mSataPortStringIds[1] == 0))) {
++    return;
++  }
++
++  HandleCount = 0;
++  Handles     = NULL;
++  Status = gBS->LocateHandleBuffer (
++                  ByProtocol,
++                  &gEfiDiskInfoProtocolGuid,
++                  NULL,
++                  &HandleCount,
++                  &Handles
++                  );
++  if (EFI_ERROR (Status) || (Handles == NULL)) {
++    return;
++  }
++
++  for (Index = 0; Index < HandleCount; Index++) {
++    Status = gBS->HandleProtocol (Handles[Index], &gEfiDiskInfoProtocolGuid, (VOID **)&DiskInfo);
++    if (EFI_ERROR (Status) || (DiskInfo == NULL)) {
++      continue;
++    }
++
++    IsAhci = CompareGuid (&DiskInfo->Interface, &gEfiDiskInfoAhciInterfaceGuid);
++    IsIde  = CompareGuid (&DiskInfo->Interface, &gEfiDiskInfoIdeInterfaceGuid);
++    if (!IsAhci && !IsIde) {
++      continue;
++    }
++
++    Status = DiskInfo->WhichIde (DiskInfo, &IdeChannel, &IdeDevice);
++    if (EFI_ERROR (Status)) {
++      continue;
++    }
++
++    Port = IsAhci ? IdeChannel : (IdeChannel * 2 + IdeDevice);
++    if ((Port >= ARRAY_SIZE (mSataPortStringIds)) || (mSataPortStringIds[Port] == 0)) {
++      continue;
++    }
++
++    IdentifySize = sizeof (IdentifyWords);
++    Status = DiskInfo->Identify (DiskInfo, IdentifyWords, &IdentifySize);
++    if (EFI_ERROR (Status)) {
++      continue;
++    }
++
++    for (WordIdx = 0; WordIdx < 20; WordIdx++) {
++      UINT16  W = IdentifyWords[27 + WordIdx];
++      Model[WordIdx * 2]     = (CHAR8)(W >> 8);
++      Model[WordIdx * 2 + 1] = (CHAR8)(W & 0xFF);
++    }
++
++    Model[40] = '\0';
++    CfrTrimAsciiSpaces (Model);
++
++    Sectors = LShiftU64 ((UINT64)IdentifyWords[103], 48) |
++              LShiftU64 ((UINT64)IdentifyWords[102], 32) |
++              LShiftU64 ((UINT64)IdentifyWords[101], 16) |
++              IdentifyWords[100];
++    if (Sectors == 0) {
++      Sectors = LShiftU64 ((UINT64)IdentifyWords[61], 16) | IdentifyWords[60];
++    }
++
++    if (Sectors > 0) {
++      Gb = DivU64x32 (MultU64x32 (Sectors, 512), 1000000000U);
++      UnicodeSPrint (Text, sizeof (Text), L"%a (%lu GB)", (Model[0] != '\0') ? Model : "SATA Drive", Gb);
++    } else {
++      UnicodeSPrint (Text, sizeof (Text), L"%a", (Model[0] != '\0') ? Model : "SATA Drive");
++    }
++
++    HiiSetString (mSysInfoHiiHandle, mSataPortStringIds[Port], Text, NULL);
++  }
++
++  FreePool (Handles);
++}
++
++STATIC
++VOID
++EFIAPI
++CfrDiskInfoNotify (
++  IN EFI_EVENT  Event,
++  IN VOID       *Context
++  )
++{
++  CfrUpdateSataPortStrings ();
++}
++
++EFI_STATUS
++EFIAPI
++CfrRegisterSataInfoEvent (
++  VOID
++  )
++{
++  EFI_STATUS  Status;
++
++  if ((mSysInfoHiiHandle == NULL) ||
++      ((mSataPortStringIds[0] == 0) && (mSataPortStringIds[1] == 0)) ||
++      (mDiskInfoEvent != NULL)) {
++    return EFI_SUCCESS;
++  }
++
++  CfrUpdateSataPortStrings ();
++
++  Status = gBS->CreateEvent (
++                  EVT_NOTIFY_SIGNAL,
++                  TPL_CALLBACK,
++                  CfrDiskInfoNotify,
++                  NULL,
++                  &mDiskInfoEvent
++                  );
++  if (EFI_ERROR (Status)) {
++    mDiskInfoEvent = NULL;
++    return Status;
++  }
++
++  Status = gBS->RegisterProtocolNotify (
++                  &gEfiDiskInfoProtocolGuid,
++                  mDiskInfoEvent,
++                  &mDiskInfoReg
++                  );
++  if (EFI_ERROR (Status)) {
++    gBS->CloseEvent (mDiskInfoEvent);
++    mDiskInfoEvent = NULL;
++  }
++
++  return Status;
++}
++
++VOID
++EFIAPI
++CfrCleanupSataInfoEvent (
++  VOID
++  )
++{
++  if (mDiskInfoEvent != NULL) {
++    gBS->CloseEvent (mDiskInfoEvent);
++    mDiskInfoEvent = NULL;
++  }
++
++  mSataPortStringIds[0] = 0;
++  mSataPortStringIds[1] = 0;
++}
++
+ /**
+   CFR_VARBINARY records are used as option name and UI name and help text.
+   Convert one to formats used for EDK2 HII.
+@@ -978,6 +1174,14 @@
+   // Create HII opcodes, processing complete.
+   //
+   if (IsReadOnlyText) {
++    if ((mActiveHiiHandle == mSysInfoHiiHandle) && (CfrOptionName != NULL) && (CfrOptionName->data != NULL)) {
++      if (AsciiStrCmp ((CHAR8 *)CfrOptionName->data, "info_sata0") == 0) {
++        mSataPortStringIds[0] = HiiDefaultValueId;
++      } else if (AsciiStrCmp ((CHAR8 *)CfrOptionName->data, "info_sata1") == 0) {
++        mSataPortStringIds[1] = HiiDefaultValueId;
++      }
++    }
++
+     TempHiiBuffer = HiiCreateTextOpCode (
+                       StartOpCodeHandle,
+                       HiiDisplayStringId,
