@@ -7,7 +7,6 @@
 #include <commonlib/helpers.h>
 #include <cpu/x86/msr.h>
 #include <delay.h>
-#include <device/mmio.h>
 #include <device/pci_def.h>
 #include <device/pci_ops.h>
 #include <device/smbus_host.h>
@@ -29,20 +28,6 @@
 
 #define TXE_REGION_OFFSET	0x3000
 #define TXE_REGION_SIZE		0x3fd000
-
-#define AHCI_PI			0x0c
-#define AHCI_PORT_BASE(p)	(0x100 + (p) * 0x80)
-#define AHCI_PxCLB		0x00
-#define AHCI_PxCLBU		0x04
-#define AHCI_PxFB		0x08
-#define AHCI_PxFBU		0x0c
-#define AHCI_PxIS		0x10
-#define AHCI_PxIE		0x14
-#define AHCI_PxCMD		0x18
-#define AHCI_PxTFD		0x20
-#define AHCI_PxSSTS		0x28
-#define AHCI_PxSERR		0x30
-#define AHCI_PxCI		0x38
 
 static void trim_spaces(char *s)
 {
@@ -309,191 +294,6 @@ static void update_spi_flash(struct sm_object *new)
 	new->sm_varchar.default_value = buf;
 }
 
-static uint8_t ahci_cmd_list[1024] __aligned(1024);
-static uint8_t ahci_fis_rx[256] __aligned(256);
-static uint8_t ahci_cmd_tbl[256] __aligned(128);
-static uint16_t ahci_id_buf[256] __aligned(16);
-
-static bool ahci_port_stop(u8 *port)
-{
-	u32 cmd = read32(port + AHCI_PxCMD);
-	int timeout;
-
-	cmd &= ~((1U << 0) | (1U << 4));
-	write32(port + AHCI_PxCMD, cmd);
-	for (timeout = 500; timeout > 0; timeout--) {
-		if (!(read32(port + AHCI_PxCMD) & ((1U << 15) | (1U << 14))))
-			return true;
-		mdelay(1);
-	}
-	return false;
-}
-
-static void query_sata_port(unsigned int port_idx, char *buf, size_t buf_sz, bool *present)
-{
-	struct device *dev = pcidev_on_root(SATA_DEV, SATA_FUNC);
-	u8 *abar, *port;
-	u32 pi, orig_clb, orig_clbu, orig_fb, orig_fbu, orig_ie, orig_cmd;
-	u32 *hdr = (u32 *)ahci_cmd_list;
-	u32 *prdt = (u32 *)(ahci_cmd_tbl + 0x80);
-	u8 *fis = ahci_cmd_tbl;
-	char model[41];
-	uint64_t sectors;
-	int timeout;
-
-	*present = false;
-	if (!dev) {
-		snprintf(buf, buf_sz, "None");
-		return;
-	}
-	if (!(pci_read_config16(dev, 0x90) & 0x60)) {
-		*present = (port_idx == 0);
-		snprintf(buf, buf_sz, "IDE mode");
-		return;
-	}
-
-	abar = (u8 *)(uintptr_t)(pci_read_config32(dev, PCI_BASE_ADDRESS_5) & ~0xfU);
-	if (!abar) {
-		snprintf(buf, buf_sz, "Unavailable");
-		return;
-	}
-
-	pi = read32(abar + AHCI_PI);
-	if (!(pi & (1U << port_idx))) {
-		snprintf(buf, buf_sz, "Disabled");
-		return;
-	}
-	*present = true;
-
-	port = abar + AHCI_PORT_BASE(port_idx);
-	if ((read32(port + AHCI_PxSSTS) & 0x0f) != 0x03) {
-		snprintf(buf, buf_sz, "Not connected");
-		return;
-	}
-
-	orig_clb = read32(port + AHCI_PxCLB);
-	orig_clbu = read32(port + AHCI_PxCLBU);
-	orig_fb = read32(port + AHCI_PxFB);
-	orig_fbu = read32(port + AHCI_PxFBU);
-	orig_ie = read32(port + AHCI_PxIE);
-	orig_cmd = read32(port + AHCI_PxCMD);
-
-	if (!ahci_port_stop(port)) {
-		snprintf(buf, buf_sz, "Busy");
-		return;
-	}
-
-	memset(ahci_cmd_list, 0, sizeof(ahci_cmd_list));
-	memset(ahci_fis_rx, 0, sizeof(ahci_fis_rx));
-	memset(ahci_cmd_tbl, 0, sizeof(ahci_cmd_tbl));
-	memset(ahci_id_buf, 0, sizeof(ahci_id_buf));
-
-	/* Build H2D FIS for IDENTIFY DEVICE (0xEC) in command slot 0. */
-	fis[0] = 0x27;
-	fis[1] = 0x80;
-	fis[2] = 0xec;
-
-	prdt[0] = (uintptr_t)ahci_id_buf;
-	prdt[1] = 0;
-	prdt[2] = 0;
-	prdt[3] = sizeof(ahci_id_buf) - 1;
-
-	hdr[0] = (1U << 16) | 5U;
-	hdr[1] = 0;
-	hdr[2] = (uintptr_t)ahci_cmd_tbl;
-	hdr[3] = 0;
-
-	write32(port + AHCI_PxCLB, (uintptr_t)ahci_cmd_list);
-	write32(port + AHCI_PxCLBU, 0);
-	write32(port + AHCI_PxFB, (uintptr_t)ahci_fis_rx);
-	write32(port + AHCI_PxFBU, 0);
-	write32(port + AHCI_PxIE, 0);
-	write32(port + AHCI_PxSERR, ~0U);
-	write32(port + AHCI_PxIS, ~0U);
-
-	write32(port + AHCI_PxCMD, (orig_cmd & ~((1U << 0) | (1U << 4))) | (1U << 4));
-	for (timeout = 500; timeout > 0; timeout--) {
-		if (!(read32(port + AHCI_PxTFD) & 0x88))
-			break;
-		mdelay(1);
-	}
-	if (timeout == 0) {
-		snprintf(buf, buf_sz, "Timeout");
-		goto restore;
-	}
-
-	write32(port + AHCI_PxCMD, read32(port + AHCI_PxCMD) | (1U << 0));
-	write32(port + AHCI_PxCI, 1U);
-
-	for (timeout = 2000; timeout > 0; timeout--) {
-		if (!(read32(port + AHCI_PxCI) & 1U))
-			break;
-		if (read32(port + AHCI_PxIS) & (1U << 30))
-			break;
-		mdelay(1);
-	}
-	if (timeout == 0 || (read32(port + AHCI_PxIS) & (1U << 30))) {
-		snprintf(buf, buf_sz, "Identify failed");
-		goto restore;
-	}
-
-	for (size_t i = 0; i < 20; i++) {
-		uint16_t w = ahci_id_buf[27 + i];
-		model[i * 2] = (char)(w >> 8);
-		model[i * 2 + 1] = (char)(w & 0xff);
-	}
-	model[40] = '\0';
-	trim_spaces(model);
-
-	sectors = ((uint64_t)ahci_id_buf[103] << 48) |
-		  ((uint64_t)ahci_id_buf[102] << 32) |
-		  ((uint64_t)ahci_id_buf[101] << 16) |
-		  ((uint64_t)ahci_id_buf[100]);
-	if (!sectors)
-		sectors = ((uint64_t)ahci_id_buf[61] << 16) | ahci_id_buf[60];
-
-	if (sectors > 0) {
-		uint64_t gb = (sectors * 512ULL) / 1000000000ULL;
-		snprintf(buf, buf_sz, "%s (%llu GB)", model[0] ? model : "SATA Drive",
-			 (unsigned long long)gb);
-	} else {
-		snprintf(buf, buf_sz, "%s", model[0] ? model : "SATA Drive");
-	}
-
-restore:
-	ahci_port_stop(port);
-	write32(port + AHCI_PxIS, ~0U);
-	write32(port + AHCI_PxSERR, ~0U);
-	write32(port + AHCI_PxCLB, orig_clb);
-	write32(port + AHCI_PxCLBU, orig_clbu);
-	write32(port + AHCI_PxFB, orig_fb);
-	write32(port + AHCI_PxFBU, orig_fbu);
-	write32(port + AHCI_PxIE, orig_ie);
-	write32(port + AHCI_PxCMD, orig_cmd);
-}
-
-static void update_sata_port0(struct sm_object *new)
-{
-	static char buf[64];
-	bool present;
-
-	query_sata_port(0, buf, sizeof(buf), &present);
-	if (!present)
-		new->sm_varchar.flags |= CFR_OPTFLAG_SUPPRESS;
-	new->sm_varchar.default_value = buf;
-}
-
-static void update_sata_port1(struct sm_object *new)
-{
-	static char buf[64];
-	bool present;
-
-	query_sata_port(1, buf, sizeof(buf), &present);
-	if (!present)
-		new->sm_varchar.flags |= CFR_OPTFLAG_SUPPRESS;
-	new->sm_varchar.default_value = buf;
-}
-
 static const struct sm_object info_machine = SM_DECLARE_VARCHAR({
 	.flags		= CFR_OPTFLAG_READONLY | CFR_OPTFLAG_VOLATILE,
 	.opt_name	= "info_machine",
@@ -554,13 +354,15 @@ static const struct sm_object info_sata0 = SM_DECLARE_VARCHAR({
 	.flags		= CFR_OPTFLAG_READONLY | CFR_OPTFLAG_VOLATILE,
 	.opt_name	= "info_sata0",
 	.ui_name	= "SATA Port 0",
-}, WITH_CALLBACK(update_sata_port0));
+	.default_value	= "Not connected",
+});
 
 static const struct sm_object info_sata1 = SM_DECLARE_VARCHAR({
 	.flags		= CFR_OPTFLAG_READONLY | CFR_OPTFLAG_VOLATILE,
 	.opt_name	= "info_sata1",
 	.ui_name	= "SATA Port 1",
-}, WITH_CALLBACK(update_sata_port1));
+	.default_value	= "Not connected",
+});
 
 static const struct sm_object boot_display = SM_DECLARE_ENUM({
 	.opt_name	= "boot_display",
